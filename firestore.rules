@@ -1,157 +1,485 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper functions
-    function isAuthenticated() {
-      return request.auth != null;
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function admin() { return signedIn() && me().role == 'SUPER_ADMIN'; }
+    function owner(id) { return signedIn() && request.auth.uid == id; }
+    function provider() { return signedIn() && me().role in ['SERVICE_PROVIDER', 'TEACHER', 'TRANSPORTER']; }
+    function teacher() { return provider() && (me().get('providerType', '') == 'TEACHER' || me().role == 'TEACHER'); }
+    function paidTeacher() {
+      return teacher() && me().get('paymentStatus', 'PENDING') == 'COMPLETED' &&
+        me().get('subscriptionPlan', 'FREE_PROVIDER') != 'FREE_PROVIDER';
     }
-    function isAdmin() {
-      return isAuthenticated() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'SUPER_ADMIN';
+    function customerLead(userId) {
+      return get(/databases/$(database)/documents/leadProfiles/$(userId)).data.role in ['STUDENT', 'PARENT'];
     }
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+    function transporter() { return provider() && (me().get('providerType', '') == 'TRANSPORTER' || me().role == 'TRANSPORTER'); }
+    function verifiedTransporter() { return transporter() && me().get('verificationStatus', 'PENDING') == 'VERIFIED'; }
+    function parentOf(id) { return signedIn() && get(/databases/$(database)/documents/users/$(id)).data.get('parentId', '') == request.auth.uid; }
+    function studentAccess(id) { return owner(id) || parentOf(id) || admin(); }
+    function activeStudent(id) { return get(/databases/$(database)/documents/users/$(id)).data.get('active', true) == true; }
+    function assignedDriver(id) {
+      return signedIn() && exists(/databases/$(database)/documents/driverAssignments/$(id)) &&
+        get(/databases/$(database)/documents/driverAssignments/$(id)).data.driverId == request.auth.uid &&
+        get(/databases/$(database)/documents/driverAssignments/$(id)).data.active == true &&
+        activeStudent(get(/databases/$(database)/documents/driverAssignments/$(id)).data.studentId) &&
+        get(/databases/$(database)/documents/users/$(get(/databases/$(database)/documents/driverAssignments/$(id)).data.providerId)).data.get('verificationStatus', 'PENDING') == 'VERIFIED';
     }
-    function currentUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-    }
-    function defaultProviderCoins() {
-      return get(/databases/$(database)/documents/settings/app_settings).data.get('defaultProviderCoins', 100);
-    }
-    function leadUnlockCost() {
-      return get(/databases/$(database)/documents/settings/app_settings).data.get('leadUnlockCost', 10);
-    }
-    function isProvider() {
-      return isAuthenticated() && currentUserData().role == 'SERVICE_PROVIDER';
-    }
+    function safeVerification(data) { return data.get('isVerified', false) == false && data.get('verificationStatus', 'PENDING') == 'PENDING'; }
+    function defaultProviderCoins() { return get(/databases/$(database)/documents/settings/app_settings).data.get('defaultProviderCoins', 100); }
+    function leadUnlockCost() { return get(/databases/$(database)/documents/settings/app_settings).data.get('leadUnlockCost', 10); }
     function validWalletUnlock(walletId) {
       let unlockId = request.resource.data.lastUnlockId;
       let unlockPath = /databases/$(database)/documents/leadUnlocks/$(unlockId);
-      return isProvider() && walletId == request.auth.uid &&
+      return provider() && walletId == request.auth.uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance', 'lastUnlockId', 'updatedAt']) &&
         request.resource.data.balance == resource.data.balance - leadUnlockCost() &&
-        request.resource.data.balance >= 0 &&
-        unlockId is string &&
-        existsAfter(unlockPath) &&
+        request.resource.data.balance >= 0 && unlockId is string && existsAfter(unlockPath) &&
         getAfter(unlockPath).data.providerId == request.auth.uid &&
         getAfter(unlockPath).data.coinsSpent == leadUnlockCost();
     }
-
-    // App settings: readable by anyone (needed for registration page), writable by admins
-    match /settings/{document} {
-      allow read: if true;
-      allow write: if isAdmin();
+    function validParent(data) {
+      return data.get('parentId', null) == null || data.get('parentId', '') == '' ||
+        (data.role == 'STUDENT' && get(/databases/$(database)/documents/users/$(data.parentId)).data.role == 'PARENT');
     }
 
-    // Subscription plans: readable by anyone, writable by admins
-    match /subscriptionPlans/{planId} {
-      allow read: if true;
-      allow write: if isAdmin();
+    // Verified school organization, membership, and class-level authorization.
+    function verifiedSchool(id) {
+      return exists(/databases/$(database)/documents/schools/$(id)) &&
+        get(/databases/$(database)/documents/schools/$(id)).data.get('verificationStatus', 'PENDING') == 'VERIFIED' &&
+        get(/databases/$(database)/documents/schools/$(id)).data.get('active', false) == true;
+    }
+    function schoolOwner(id) {
+      return signedIn() && me().role == 'SCHOOL_ADMIN' && me().get('schoolId', '') == id &&
+        get(/databases/$(database)/documents/schools/$(id)).data.adminId == request.auth.uid;
+    }
+    function schoolMember(id) {
+      return signedIn() && verifiedSchool(id) &&
+        exists(/databases/$(database)/documents/schoolMemberships/$(id + '_' + request.auth.uid)) &&
+        get(/databases/$(database)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.status == 'ACTIVE';
+    }
+    function schoolAdmin(id) {
+      return schoolMember(id) && get(/databases/$(database)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.role == 'SCHOOL_ADMIN';
+    }
+    function schoolTeacher(id) {
+      return schoolMember(id) && get(/databases/$(database)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.role == 'TEACHER';
+    }
+    function schoolStudent(id, studentId) {
+      return verifiedSchool(id) &&
+        exists(/databases/$(database)/documents/schoolMemberships/$(id + '_' + studentId)) &&
+        get(/databases/$(database)/documents/schoolMemberships/$(id + '_' + studentId)).data.status == 'ACTIVE' &&
+        get(/databases/$(database)/documents/schoolMemberships/$(id + '_' + studentId)).data.role == 'STUDENT';
+    }
+    function familySchoolStudent(id, studentId) {
+      return schoolStudent(id, studentId) && studentAccess(studentId);
+    }
+    function schoolAdminForMember(userId) {
+      return signedIn() && me().get('schoolId', '') != '' && schoolAdmin(me().schoolId) &&
+        exists(/databases/$(database)/documents/schoolMemberships/$(me().schoolId + '_' + userId));
+    }
+    function validSchoolClass(schoolId, classId) {
+      return get(/databases/$(database)/documents/schoolClasses/$(classId)).data.schoolId == schoolId;
+    }
+    function validSchoolYear(schoolId, yearId) {
+      return get(/databases/$(database)/documents/academicYears/$(yearId)).data.schoolId == schoolId;
+    }
+    function schoolTeacherMember(schoolId, teacherId) {
+      return get(/databases/$(database)/documents/schoolMemberships/$(schoolId + '_' + teacherId)).data.get('status', '') == 'ACTIVE' &&
+        get(/databases/$(database)/documents/schoolMemberships/$(schoolId + '_' + teacherId)).data.role == 'TEACHER';
+    }
+    function teacherForClass(schoolId, classId) {
+      return schoolAdmin(schoolId) || (schoolTeacher(schoolId) && validSchoolClass(schoolId, classId) && (
+        get(/databases/$(database)/documents/schoolClasses/$(classId)).data.get('classTeacherId', '') == request.auth.uid ||
+        (exists(/databases/$(database)/documents/schoolTeacherClasses/$(schoolId + '_' + classId + '_' + request.auth.uid)) &&
+         get(/databases/$(database)/documents/schoolTeacherClasses/$(schoolId + '_' + classId + '_' + request.auth.uid)).data.teacherId == request.auth.uid)
+      ));
+    }
+    function teacherForSubject(schoolId, classId, subjectId) {
+      return schoolAdmin(schoolId) || (schoolTeacher(schoolId) && teacherForClass(schoolId, classId) &&
+        exists(/databases/$(database)/documents/schoolTeacherClasses/$(schoolId + '_' + classId + '_' + request.auth.uid)) &&
+        subjectId in get(/databases/$(database)/documents/schoolTeacherClasses/$(schoolId + '_' + classId + '_' + request.auth.uid)).data.get('subjectIds', []));
+    }
+    function schoolRouteAdmin(serviceId) {
+      return signedIn() && me().get('schoolId', '') != '' && schoolAdmin(me().schoolId) &&
+        exists(/databases/$(database)/documents/schoolTransportLinks/$(me().schoolId + '_' + serviceId)) &&
+        get(/databases/$(database)/documents/schoolTransportLinks/$(me().schoolId + '_' + serviceId)).data.status == 'ACTIVE';
+    }
+    function validFeePayment(invoiceId, previousPaid) {
+      let invoice = getAfter(/databases/$(database)/documents/schoolFeeInvoices/$(invoiceId)).data;
+      let paymentId = invoice.get('lastPaymentId', '');
+      let paymentPath = /databases/$(database)/documents/schoolFeePayments/$(paymentId);
+      return paymentId != '' && existsAfter(paymentPath) &&
+        getAfter(paymentPath).data.invoiceId == invoiceId &&
+        getAfter(paymentPath).data.schoolId == invoice.schoolId &&
+        getAfter(paymentPath).data.studentId == invoice.studentId &&
+        getAfter(paymentPath).data.recordedBy == request.auth.uid &&
+        getAfter(paymentPath).data.status == 'COMPLETED' &&
+        getAfter(paymentPath).data.amount > 0 &&
+        invoice.paidAmount == previousPaid + getAfter(paymentPath).data.amount &&
+        invoice.paidAmount <= invoice.amount && invoice.status in ['PENDING', 'PARTIAL', 'PAID', 'OVERDUE'] &&
+        (invoice.paidAmount != invoice.amount || invoice.status == 'PAID') &&
+        (schoolAdmin(invoice.schoolId) ||
+          (getAfter(paymentPath).data.method == 'DEMO' && familySchoolStudent(invoice.schoolId, invoice.studentId)));
     }
 
-    // User profiles: users can read/write their own document; admins can read/write any
-    match /users/{userId} {
-      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
-      allow create: if isAuthenticated() && isOwner(userId);
-      allow update: if isAuthenticated() && (isOwner(userId) || isAdmin());
-      allow delete: if isAdmin();
+    match /settings/{id} { allow read: if true; allow write: if admin(); }
+    match /subscriptionPlans/{id} { allow read: if true; allow write: if admin(); }
+
+    match /users/{id} {
+      allow read: if owner(id) || admin() || (signedIn() && (
+        resource.data.role in ['SERVICE_PROVIDER', 'TEACHER', 'TRANSPORTER'] ||
+        resource.data.get('parentId', '') == request.auth.uid ||
+        (provider() && exists(/databases/$(database)/documents/serviceAccess/$(request.auth.uid + '_' + id))) ||
+        (me().role == 'DRIVER' && assignedDriver(me().get('transporterId', '') + '_' + id)) ||
+        schoolAdminForMember(id) ||
+        (resource.data.role == 'DRIVER' && resource.data.get('transporterId', '') == request.auth.uid)));
+      allow create: if admin() || (owner(id) && request.resource.data.role in ['PARENT', 'STUDENT', 'SERVICE_PROVIDER', 'TEACHER', 'TRANSPORTER', 'SCHOOL_ADMIN'] && validParent(request.resource.data) && safeVerification(request.resource.data) && !request.resource.data.get('blocked', false)) ||
+        (signedIn() && me().role == 'PARENT' && request.resource.data.role == 'STUDENT' && request.resource.data.parentId == request.auth.uid && request.resource.data.isManagedChild == true && safeVerification(request.resource.data));
+      allow update: if admin() || (owner(id) &&
+        validParent(request.resource.data) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['blocked', 'transporterId', 'verificationReason']) &&
+        request.resource.data.role in ['PARENT', 'STUDENT', 'SERVICE_PROVIDER', 'TEACHER', 'TRANSPORTER', 'DRIVER', 'SCHOOL_ADMIN'] &&
+        (request.resource.data.role == resource.data.role || (resource.data.role != 'DRIVER' && request.resource.data.role != 'DRIVER')) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['providerType', 'vehicleNumber', 'licenseNumber']) || safeVerification(request.resource.data)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isVerified', 'verificationStatus']) || safeVerification(request.resource.data))) ||
+        (parentOf(id) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'parentId', 'schoolId', 'updatedAt']) &&
+        (request.resource.data.get('parentId', null) == request.auth.uid || (!resource.data.get('isManagedChild', false) && request.resource.data.get('parentId', null) == null)));
+      allow delete: if admin();
     }
 
-    // Public proximity directory. Contact details deliberately live in leadContacts.
     match /leadProfiles/{userId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isOwner(userId) || isAdmin();
-      allow delete: if isAdmin();
+      allow read: if signedIn();
+      allow create, update: if owner(userId) || admin();
+      allow delete: if admin();
     }
-
-    // A phone number is visible only to its owner, an admin, or an unlocking provider.
     match /leadContacts/{userId} {
-      allow read: if isOwner(userId) || isAdmin() ||
-        (isProvider() && exists(/databases/$(database)/documents/leadUnlocks/$(request.auth.uid + '_' + userId)));
-      allow create, update: if isOwner(userId) || isAdmin();
-      allow delete: if isAdmin();
+      allow read: if owner(userId) || admin() ||
+        (paidTeacher() && customerLead(userId)) ||
+        (provider() && !teacher() && exists(/databases/$(database)/documents/leadUnlocks/$(request.auth.uid + '_' + userId)));
+      allow create, update: if owner(userId) || admin();
+      allow delete: if admin();
     }
-
-    // Wallets can only be debited by the exact configured price with a matching unlock.
     match /wallets/{walletId} {
-      allow read: if isOwner(walletId) || isAdmin();
-      allow create: if isAdmin() || (isProvider() && isOwner(walletId) &&
-        request.resource.data.balance == defaultProviderCoins());
-      allow update: if isAdmin() || validWalletUnlock(walletId);
-      allow delete: if isAdmin();
+      allow read: if owner(walletId) || admin();
+      allow create: if admin() || (provider() && owner(walletId) && request.resource.data.balance == defaultProviderCoins());
+      allow update: if admin() || validWalletUnlock(walletId);
+      allow delete: if admin();
     }
-
     match /leadUnlocks/{unlockId} {
-      allow read: if isAdmin() || (isAuthenticated() && resource.data.providerId == request.auth.uid);
-      allow create: if isProvider() &&
-        request.resource.data.providerId == request.auth.uid &&
+      allow read: if admin() || (signedIn() && resource.data.providerId == request.auth.uid);
+      allow create: if provider() && !teacher() && request.resource.data.providerId == request.auth.uid &&
         unlockId == request.auth.uid + '_' + request.resource.data.leadId &&
         request.resource.data.coinsSpent == leadUnlockCost() &&
         exists(/databases/$(database)/documents/leadProfiles/$(request.resource.data.leadId)) &&
         getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance ==
           get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.balance - leadUnlockCost() &&
         getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastUnlockId == unlockId;
-      allow update, delete: if isAdmin();
+      allow update, delete: if admin();
     }
 
-    // Services: readable by authenticated users; writable by service providers and admins
-    match /services/{serviceId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && (currentUserData().role == 'SERVICE_PROVIDER' || isAdmin());
-      allow update, delete: if isAuthenticated() && (resource.data.providerId == request.auth.uid || isAdmin());
+    match /services/{id} {
+      allow read: if signedIn();
+      allow create: if admin() || (provider() && request.resource.data.providerId == request.auth.uid);
+      allow update, delete: if admin() || (provider() && resource.data.providerId == request.auth.uid && request.resource.data.get('providerId', resource.data.providerId) == resource.data.providerId);
+    }
+    match /serviceCatalog/{id} { allow read: if true; allow write: if admin(); }
+    match /serviceRequests/{id} {
+      allow read: if studentAccess(resource.data.studentId) || owner(resource.data.providerId);
+      allow create: if admin() || (studentAccess(request.resource.data.studentId) && activeStudent(request.resource.data.studentId) && request.resource.data.status == 'PENDING' &&
+        request.resource.data.providerId == get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.providerId &&
+        (get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.providerType != 'TRANSPORTER' ||
+         get(/databases/$(database)/documents/users/$(request.resource.data.providerId)).data.get('verificationStatus', 'PENDING') == 'VERIFIED'));
+      allow update: if admin() || (owner(resource.data.providerId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) && request.resource.data.status in ['APPROVED', 'REJECTED']);
+      allow delete: if admin() || studentAccess(resource.data.studentId);
+    }
+    match /serviceAccess/{id} {
+      allow read: if signedIn() && (owner(resource.data.providerId) || studentAccess(resource.data.studentId));
+      allow create, update: if admin() || (signedIn() && id == request.resource.data.providerId + '_' + request.resource.data.studentId &&
+        getAfter(/databases/$(database)/documents/serviceRequests/$(request.resource.data.requestId)).data.providerId == request.resource.data.providerId &&
+        getAfter(/databases/$(database)/documents/serviceRequests/$(request.resource.data.requestId)).data.studentId == request.resource.data.studentId &&
+        getAfter(/databases/$(database)/documents/serviceRequests/$(request.resource.data.requestId)).data.status == request.resource.data.status &&
+        (studentAccess(request.resource.data.studentId) || owner(request.resource.data.providerId)));
+    }
+    match /transportAccess/{id} {
+      allow read: if signedIn() && (owner(resource.data.parentId) || owner(resource.data.providerId) || admin());
+      allow create, update: if admin() || (signedIn() && id == request.resource.data.providerId + '_' + request.resource.data.parentId &&
+        studentAccess(request.resource.data.studentId) && get(/databases/$(database)/documents/users/$(request.resource.data.studentId)).data.get('parentId', '') == request.resource.data.parentId &&
+        getAfter(/databases/$(database)/documents/serviceRequests/$(request.resource.data.requestId)).data.providerId == request.resource.data.providerId &&
+        getAfter(/databases/$(database)/documents/serviceRequests/$(request.resource.data.requestId)).data.studentId == request.resource.data.studentId &&
+        get(/databases/$(database)/documents/services/$(getAfter(/databases/$(database)/documents/serviceRequests/$(request.resource.data.requestId)).data.serviceId)).data.providerType == 'TRANSPORTER');
+    }
+    match /payments/{id} {
+      allow read: if owner(resource.data.userId) || admin();
+      // Demo gateway only. Production confirmation must be performed by a trusted backend.
+      allow create: if owner(request.resource.data.userId) && request.resource.data.amount >= 0;
+      allow update, delete: if admin();
+    }
+    match /escrow/{id} {
+      allow read: if owner(resource.data.payerId) || owner(resource.data.providerId) || admin();
+      allow create: if owner(request.resource.data.payerId) || admin();
+      allow update, delete: if admin();
+    }
+    match /notifications/{id} {
+      allow read: if owner(resource.data.userId) || admin();
+      allow create: if signedIn();
+      allow update: if owner(resource.data.userId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if owner(resource.data.userId) || admin();
+    }
+    match /transportCheckIns/{id} {
+      allow read: if studentAccess(resource.data.get('studentId', '')) || owner(resource.data.providerId) || owner(resource.data.get('driverId', '')) || admin() ||
+        (exists(/databases/$(database)/documents/driverAssignments/$(resource.data.get('assignmentId', ''))) &&
+         schoolRouteAdmin(get(/databases/$(database)/documents/driverAssignments/$(resource.data.get('assignmentId', ''))).data.get('serviceId', 'manual')));
+      allow create: if admin() || (verifiedTransporter() && owner(request.resource.data.providerId)) ||
+        (assignedDriver(request.resource.data.get('assignmentId', '')) && request.resource.data.driverId == request.auth.uid &&
+         request.resource.data.studentId == get(/databases/$(database)/documents/driverAssignments/$(request.resource.data.assignmentId)).data.studentId &&
+         request.resource.data.providerId == get(/databases/$(database)/documents/driverAssignments/$(request.resource.data.assignmentId)).data.providerId);
+      allow delete: if admin() || (transporter() && owner(resource.data.providerId));
+    }
+    match /transportLiveLocations/{id} {
+      allow read: if admin() || owner(id) || (signedIn() && (
+        (exists(/databases/$(database)/documents/serviceAccess/$(id + '_' + request.auth.uid)) &&
+         get(/databases/$(database)/documents/serviceAccess/$(id + '_' + request.auth.uid)).data.status == 'APPROVED') ||
+        (exists(/databases/$(database)/documents/transportAccess/$(id + '_' + request.auth.uid)) &&
+         parentOf(get(/databases/$(database)/documents/transportAccess/$(id + '_' + request.auth.uid)).data.studentId) &&
+         get(/databases/$(database)/documents/serviceRequests/$(get(/databases/$(database)/documents/transportAccess/$(id + '_' + request.auth.uid)).data.requestId)).data.status == 'APPROVED')));
+      allow create, update: if admin() || (verifiedTransporter() && owner(id) && request.resource.data.providerId == id);
+      allow delete: if admin();
+    }
+    match /transportRequirements/{id} {
+      allow read: if admin() || owner(resource.data.parentId) || (transporter() && resource.data.status == 'ACTIVE');
+      allow create: if signedIn() && me().role == 'PARENT' && owner(request.resource.data.parentId) &&
+        (request.resource.data.get('childId', '') == '' || parentOf(request.resource.data.childId));
+      allow update, delete: if admin() || owner(resource.data.parentId);
+    }
+    match /providerDocuments/{id} {
+      allow read: if owner(resource.data.providerId) || admin();
+      allow create: if provider() && owner(request.resource.data.providerId) && request.resource.data.storagePath == 'provider-documents/' + request.auth.uid + '/' + id;
+      allow update, delete: if admin();
+    }
+    match /providerLeads/{id} {
+      allow read: if owner(resource.data.customerId) || admin() || (owner(resource.data.providerId) && (!teacher() || paidTeacher()));
+      allow create: if owner(request.resource.data.customerId) && request.resource.data.status == 'NEW';
+      allow update: if admin() || (owner(resource.data.providerId) && (!teacher() || paidTeacher()) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status in ['NEW', 'CONTACTED', 'CONVERTED', 'CLOSED']);
+    }
+    match /schoolUpdates/{id} {
+      allow read: if admin() || owner(resource.data.authorId) || (signedIn() &&
+        (!resource.data.keys().hasAny(['schoolId']) || schoolMember(resource.data.schoolId)));
+      allow create: if (provider() && !transporter() && owner(request.resource.data.authorId) && !request.resource.data.keys().hasAny(['schoolId'])) ||
+        (schoolAdmin(request.resource.data.schoolId) && owner(request.resource.data.authorId) && request.resource.data.official == true) ||
+        (schoolTeacher(request.resource.data.schoolId) && owner(request.resource.data.authorId) && request.resource.data.get('official', false) == false);
+      allow update: if admin() || (owner(resource.data.authorId) &&
+        request.resource.data.authorId == resource.data.authorId &&
+        request.resource.data.get('schoolId', '') == resource.data.get('schoolId', '') &&
+        request.resource.data.get('official', false) == resource.data.get('official', false));
+      allow delete: if admin() || owner(resource.data.authorId);
+    }
+    match /driverAssignments/{id} {
+      allow read: if admin() || owner(resource.data.driverId) || owner(resource.data.providerId) || studentAccess(resource.data.studentId) || schoolRouteAdmin(resource.data.get('serviceId', 'manual'));
+      allow create: if admin() || (verifiedTransporter() && owner(request.resource.data.providerId) &&
+        (id == request.auth.uid + '_' + request.resource.data.studentId ||
+         id == request.auth.uid + '_' + request.resource.data.get('serviceId', 'manual') + '_' + request.resource.data.studentId + '_' + request.resource.data.driverId) &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.driverId)).data.role == 'DRIVER' &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.driverId)).data.transporterId == request.auth.uid &&
+        exists(/databases/$(database)/documents/serviceAccess/$(request.auth.uid + '_' + request.resource.data.studentId)) &&
+        get(/databases/$(database)/documents/serviceAccess/$(request.auth.uid + '_' + request.resource.data.studentId)).data.status == 'APPROVED' &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.studentId)).data.get('parentId', '') == request.resource.data.parentId);
+      allow update: if admin() ||
+        (transporter() && owner(resource.data.providerId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'updatedAt']) && request.resource.data.active == false) ||
+        (verifiedTransporter() && owner(request.resource.data.providerId) &&
+        (id == request.auth.uid + '_' + request.resource.data.studentId ||
+         id == request.auth.uid + '_' + request.resource.data.get('serviceId', 'manual') + '_' + request.resource.data.studentId + '_' + request.resource.data.driverId) &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.driverId)).data.role == 'DRIVER' &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.driverId)).data.transporterId == request.auth.uid &&
+        exists(/databases/$(database)/documents/serviceAccess/$(request.auth.uid + '_' + request.resource.data.studentId)) &&
+        get(/databases/$(database)/documents/serviceAccess/$(request.auth.uid + '_' + request.resource.data.studentId)).data.status == 'APPROVED' &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.studentId)).data.get('parentId', '') == request.resource.data.parentId);
+      allow delete: if admin() || owner(resource.data.providerId);
+    }
+    match /driverLiveLocations/{id} {
+      allow read: if signedIn() && (owner(resource.data.driverId) || owner(resource.data.providerId) || studentAccess(resource.data.studentId));
+      allow create, update: if assignedDriver(id) && request.resource.data.driverId == request.auth.uid &&
+        request.resource.data.studentId == get(/databases/$(database)/documents/driverAssignments/$(id)).data.studentId &&
+        request.resource.data.providerId == get(/databases/$(database)/documents/driverAssignments/$(id)).data.providerId &&
+        request.resource.data.parentId == get(/databases/$(database)/documents/driverAssignments/$(id)).data.parentId;
+    }
+    match /schools/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && me().role == 'SCHOOL_ADMIN' &&
+        request.resource.data.adminId == request.auth.uid &&
+        request.resource.data.verificationStatus == 'PENDING' && request.resource.data.active == true &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == id &&
+        getAfter(/databases/$(database)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.role == 'SCHOOL_ADMIN' &&
+        getAfter(/databases/$(database)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.status == 'ACTIVE';
+      allow update: if admin() || (schoolOwner(id) && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'name', 'registrationNumber', 'board', 'email', 'phoneNumber', 'address', 'city', 'state', 'district', 'pincode', 'updatedAt'
+      ]));
+      allow delete: if admin();
+    }
+    match /schoolMemberships/{id} {
+      allow read: if admin() || (signedIn() && (owner(resource.data.userId) || parentOf(resource.data.userId) || schoolAdmin(resource.data.schoolId)));
+      allow create: if admin() || (signedIn() && id == request.resource.data.schoolId + '_' + request.resource.data.userId && (
+        (owner(request.resource.data.userId) && request.resource.data.role == 'SCHOOL_ADMIN' && request.resource.data.status == 'ACTIVE' &&
+         getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.adminId == request.auth.uid &&
+         getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == request.resource.data.schoolId) ||
+        (schoolAdmin(request.resource.data.schoolId) && request.resource.data.invitedBy == request.auth.uid && request.resource.data.role != 'SCHOOL_ADMIN' &&
+         (request.resource.data.status == 'INVITED' ||
+          (request.resource.data.role == 'PARENT' && request.resource.data.status == 'ACTIVE' &&
+           getAfter(/databases/$(database)/documents/schoolMemberships/$(request.resource.data.schoolId + '_' + request.resource.data.linkedStudentId)).data.status == 'ACTIVE'))) ||
+        (request.resource.data.status == 'PENDING' && request.resource.data.role != 'SCHOOL_ADMIN' &&
+         (owner(request.resource.data.userId) || parentOf(request.resource.data.userId)) && verifiedSchool(request.resource.data.schoolId)) ||
+        (owner(request.resource.data.userId) && request.resource.data.role == 'PARENT' && request.resource.data.status == 'ACTIVE' &&
+         parentOf(request.resource.data.linkedStudentId) &&
+         getAfter(/databases/$(database)/documents/schoolMemberships/$(request.resource.data.schoolId + '_' + request.resource.data.linkedStudentId)).data.status == 'ACTIVE')
+      ));
+      allow update: if admin() ||
+        (schoolAdmin(resource.data.schoolId) && request.resource.data.schoolId == resource.data.schoolId &&
+         request.resource.data.userId == resource.data.userId && request.resource.data.role == resource.data.role &&
+         request.resource.data.status in ['INVITED', 'PENDING', 'ACTIVE', 'REVOKED'] &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'joinedAt', 'linkedStudentId', 'parentId', 'userName', 'userEmail', 'invitedBy', 'createdAt'])) ||
+        ((owner(resource.data.userId) || parentOf(resource.data.userId)) && resource.data.status == 'INVITED' &&
+         request.resource.data.status == 'ACTIVE' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'joinedAt', 'parentId'])) ||
+        (owner(resource.data.userId) && resource.data.role == 'PARENT' && request.resource.data.role == 'PARENT' &&
+         request.resource.data.status in ['ACTIVE', 'REVOKED'] && parentOf(request.resource.data.linkedStudentId) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'joinedAt', 'linkedStudentId', 'userName', 'userEmail', 'invitedBy']));
+      allow delete: if admin();
+    }
+    match /academicYears/{id} {
+      allow read: if schoolMember(resource.data.schoolId);
+      allow write: if schoolAdmin(request.resource.data.schoolId);
+    }
+    match /schoolClasses/{id} {
+      allow read: if schoolMember(resource.data.schoolId);
+      allow write: if schoolAdmin(request.resource.data.schoolId);
+    }
+    match /schoolSubjects/{id} {
+      allow read: if schoolMember(resource.data.schoolId);
+      allow write: if schoolAdmin(request.resource.data.schoolId);
+    }
+    match /schoolTeacherAssignments/{id} {
+      allow read: if schoolMember(resource.data.schoolId);
+      allow write: if schoolAdmin(request.resource.data.schoolId) && validSchoolClass(request.resource.data.schoolId, request.resource.data.classId) &&
+        validSchoolYear(request.resource.data.schoolId, request.resource.data.academicYearId) && schoolTeacherMember(request.resource.data.schoolId, request.resource.data.teacherId);
+    }
+    match /schoolTeacherClasses/{id} {
+      allow read: if schoolMember(resource.data.schoolId);
+      allow create, update: if schoolAdmin(request.resource.data.schoolId) && validSchoolClass(request.resource.data.schoolId, request.resource.data.classId) &&
+        schoolTeacherMember(request.resource.data.schoolId, request.resource.data.teacherId);
+      allow delete: if schoolAdmin(resource.data.schoolId);
+    }
+    match /schoolEnrollments/{id} {
+      allow read: if schoolAdmin(resource.data.schoolId) || teacherForClass(resource.data.schoolId, resource.data.classId) ||
+        familySchoolStudent(resource.data.schoolId, resource.data.studentId);
+      allow write: if schoolAdmin(request.resource.data.schoolId) && validSchoolClass(request.resource.data.schoolId, request.resource.data.classId) &&
+        validSchoolYear(request.resource.data.schoolId, request.resource.data.academicYearId) && schoolStudent(request.resource.data.schoolId, request.resource.data.studentId);
+    }
+    match /schoolAttendance/{id} {
+      allow read: if teacherForClass(resource.data.schoolId, resource.data.classId) ||
+        familySchoolStudent(resource.data.schoolId, resource.data.studentId);
+      allow create, update: if id == request.resource.data.schoolId + '_' + request.resource.data.classId + '_' + request.resource.data.date + '_' + request.resource.data.studentId &&
+        teacherForClass(request.resource.data.schoolId, request.resource.data.classId) &&
+        request.resource.data.markedBy == request.auth.uid && validSchoolClass(request.resource.data.schoolId, request.resource.data.classId) &&
+        schoolStudent(request.resource.data.schoolId, request.resource.data.studentId) &&
+        request.resource.data.status in ['PRESENT', 'ABSENT', 'LATE', 'EXCUSED'];
+      allow delete: if schoolAdmin(resource.data.schoolId);
+    }
+    match /schoolTimetable/{id} {
+      allow read: if schoolMember(resource.data.schoolId);
+      allow create, update: if validSchoolYear(request.resource.data.schoolId, request.resource.data.academicYearId) &&
+        (schoolAdmin(request.resource.data.schoolId) ||
+        (teacherForSubject(request.resource.data.schoolId, request.resource.data.classId, request.resource.data.subjectId) &&
+         request.resource.data.teacherId == request.auth.uid));
+      allow delete: if schoolAdmin(resource.data.schoolId) || teacherForSubject(resource.data.schoolId, resource.data.classId, resource.data.subjectId);
+    }
+    match /schoolAssignments/{id} {
+      allow read: if schoolMember(resource.data.schoolId);
+      allow create: if schoolAdmin(request.resource.data.schoolId) ||
+        (teacherForSubject(request.resource.data.schoolId, request.resource.data.classId, request.resource.data.subjectId) &&
+         request.resource.data.teacherId == request.auth.uid);
+      allow update, delete: if schoolAdmin(resource.data.schoolId) || teacherForSubject(resource.data.schoolId, resource.data.classId, resource.data.subjectId);
+    }
+    match /schoolSubmissions/{id} {
+      allow read: if familySchoolStudent(resource.data.schoolId, resource.data.studentId) ||
+        teacherForClass(resource.data.schoolId, get(/databases/$(database)/documents/schoolAssignments/$(resource.data.assignmentId)).data.classId);
+      allow create: if familySchoolStudent(request.resource.data.schoolId, request.resource.data.studentId) &&
+        id == request.resource.data.assignmentId + '_' + request.resource.data.studentId &&
+        request.resource.data.status == 'SUBMITTED' &&
+        get(/databases/$(database)/documents/schoolAssignments/$(request.resource.data.assignmentId)).data.schoolId == request.resource.data.schoolId;
+      allow update: if (familySchoolStudent(resource.data.schoolId, resource.data.studentId) && resource.data.status == 'SUBMITTED' &&
+        request.resource.data.status == 'SUBMITTED' && request.resource.data.studentId == resource.data.studentId &&
+        request.resource.data.assignmentId == resource.data.assignmentId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'attachmentName', 'attachmentPath', 'submittedAt'])) ||
+        (teacherForClass(resource.data.schoolId, get(/databases/$(database)/documents/schoolAssignments/$(resource.data.assignmentId)).data.classId) &&
+        request.resource.data.status == 'REVIEWED' && request.resource.data.reviewedBy == request.auth.uid &&
+        (!request.resource.data.keys().hasAny(['score']) ||
+          (request.resource.data.score >= 0 && request.resource.data.score <= get(/databases/$(database)/documents/schoolAssignments/$(resource.data.assignmentId)).data.get('maxPoints', 0))) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'feedback', 'score', 'reviewedBy', 'reviewedAt']));
+      allow delete: if schoolAdmin(resource.data.schoolId);
+    }
+    match /schoolExams/{id} {
+      allow read: if schoolAdmin(resource.data.schoolId) || owner(resource.data.teacherId) ||
+        teacherForClass(resource.data.schoolId, resource.data.classId) ||
+        (schoolMember(resource.data.schoolId) && resource.data.published == true);
+      allow create: if validSchoolYear(request.resource.data.schoolId, request.resource.data.academicYearId) &&
+        (schoolAdmin(request.resource.data.schoolId) ||
+        (teacherForSubject(request.resource.data.schoolId, request.resource.data.classId, request.resource.data.subjectId) &&
+         request.resource.data.teacherId == request.auth.uid && request.resource.data.maxMarks > 0));
+      allow update: if schoolAdmin(resource.data.schoolId) || teacherForClass(resource.data.schoolId, resource.data.classId);
+      allow delete: if schoolAdmin(resource.data.schoolId);
+    }
+    match /schoolResults/{id} {
+      allow read: if teacherForClass(resource.data.schoolId, get(/databases/$(database)/documents/schoolExams/$(resource.data.examId)).data.classId) ||
+        (familySchoolStudent(resource.data.schoolId, resource.data.studentId) && resource.data.published == true);
+      allow create, update: if id == request.resource.data.examId + '_' + request.resource.data.studentId &&
+        teacherForClass(request.resource.data.schoolId, get(/databases/$(database)/documents/schoolExams/$(request.resource.data.examId)).data.classId) &&
+        request.resource.data.marks >= 0 &&
+        request.resource.data.marks <= get(/databases/$(database)/documents/schoolExams/$(request.resource.data.examId)).data.maxMarks &&
+        request.resource.data.published == getAfter(/databases/$(database)/documents/schoolExams/$(request.resource.data.examId)).data.published;
+      allow delete: if schoolAdmin(resource.data.schoolId);
+    }
+    match /schoolFeeStructures/{id} {
+      allow read: if schoolAdmin(resource.data.schoolId);
+      allow write: if schoolAdmin(request.resource.data.schoolId) && validSchoolClass(request.resource.data.schoolId, request.resource.data.classId) &&
+        validSchoolYear(request.resource.data.schoolId, request.resource.data.academicYearId) && request.resource.data.amount > 0;
+    }
+    match /schoolFeeInvoices/{id} {
+      allow read: if schoolAdmin(resource.data.schoolId) || familySchoolStudent(resource.data.schoolId, resource.data.studentId);
+      allow create: if schoolAdmin(request.resource.data.schoolId) && validSchoolClass(request.resource.data.schoolId, request.resource.data.classId) &&
+        schoolStudent(request.resource.data.schoolId, request.resource.data.studentId) && request.resource.data.amount > 0 && request.resource.data.paidAmount == 0;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidAmount', 'status', 'lastPaymentId', 'updatedAt']) &&
+        validFeePayment(id, resource.data.paidAmount);
+      allow delete: if schoolAdmin(resource.data.schoolId);
+    }
+    match /schoolFeePayments/{id} {
+      allow read: if schoolAdmin(resource.data.schoolId) || familySchoolStudent(resource.data.schoolId, resource.data.studentId);
+      allow create: if validFeePayment(request.resource.data.invoiceId,
+        get(/databases/$(database)/documents/schoolFeeInvoices/$(request.resource.data.invoiceId)).data.paidAmount);
+      allow update, delete: if admin();
+    }
+    match /schoolTransportLinks/{id} {
+      allow read: if schoolAdmin(resource.data.schoolId) || owner(resource.data.providerId) || admin();
+      allow create: if schoolAdmin(request.resource.data.schoolId) && request.resource.data.createdBy == request.auth.uid &&
+        id == request.resource.data.schoolId + '_' + request.resource.data.serviceId &&
+        get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.providerId == request.resource.data.providerId &&
+        get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.providerType == 'TRANSPORTER' &&
+        get(/databases/$(database)/documents/users/$(request.resource.data.providerId)).data.get('verificationStatus', 'PENDING') == 'VERIFIED';
+      allow update: if schoolAdmin(resource.data.schoolId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if schoolAdmin(resource.data.schoolId) || admin();
     }
 
-    // Service requests: readable/writable by involved parties and admins
-    match /serviceRequests/{requestId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.studentId == request.auth.uid ||
-         resource.data.providerId == request.auth.uid ||
-         isAdmin());
-      allow create: if isAuthenticated();
-      allow update, delete: if isAuthenticated() &&
-        (resource.data.studentId == request.auth.uid ||
-         resource.data.providerId == request.auth.uid ||
-         isAdmin());
+    match /jobs/{id} { allow read: if signedIn(); allow create: if owner(request.resource.data.posterId); allow update, delete: if owner(resource.data.posterId) || admin(); }
+    match /marketplaceItems/{id} { allow read: if signedIn(); allow create: if owner(request.resource.data.sellerId); allow update, delete: if owner(resource.data.sellerId) || admin(); }
+    match /marketplaceEnquiries/{id} { allow read: if owner(resource.data.buyerId) || owner(resource.data.sellerId) || admin(); allow create: if owner(request.resource.data.buyerId); }
+    match /serviceReviews/{id} {
+      allow read: if signedIn();
+      allow create: if owner(request.resource.data.reviewerId) && get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.providerType != 'TRANSPORTER';
+      allow update: if admin() || (owner(resource.data.reviewerId) && request.resource.data.serviceId == resource.data.serviceId && get(/databases/$(database)/documents/services/$(resource.data.serviceId)).data.providerType != 'TRANSPORTER');
+      allow delete: if owner(resource.data.reviewerId) || admin();
     }
-
-    // Payments: users can read their own; admins can read any; create own only
-    match /payments/{paymentId} {
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAdmin();
-    }
-
-    // Escrow transactions: readable by payer/provider/admin; writable by admin
-    match /escrow/{transactionId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.payerId == request.auth.uid ||
-         resource.data.providerId == request.auth.uid ||
-         isAdmin());
-      allow create: if isAuthenticated() && (request.resource.data.payerId == request.auth.uid || isAdmin());
-      allow update, delete: if isAdmin();
-    }
-
-    // Notifications: readable by owner; create by authenticated users/admins
-    match /notifications/{notificationId} {
-      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
-      allow create: if isAuthenticated();
-      allow update, delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-    }
-
-    // Transport check-ins: readable by provider/student/parent of student/admin; writable by provider/admin
-    match /transportCheckIns/{checkInId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.providerId == request.auth.uid ||
-         resource.data.studentId == request.auth.uid ||
-         isAdmin());
-      allow create: if isAuthenticated() && (currentUserData().role == 'SERVICE_PROVIDER' || isAdmin());
-      allow update, delete: if isAuthenticated() && (resource.data.providerId == request.auth.uid || isAdmin());
-    }
-
-    // Deny access to all other collections by default
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    match /sellerReviews/{id} { allow read: if signedIn(); allow create: if owner(request.resource.data.reviewerId); allow update, delete: if owner(resource.data.reviewerId) || admin(); }
+    match /referrals/{id} { allow read: if owner(resource.data.referrerId) || owner(resource.data.get('refereeId', '')) || admin(); allow create: if owner(request.resource.data.refereeId); allow update, delete: if admin(); }
+    match /feedback/{id} { allow read: if owner(resource.data.userId) || admin(); allow create: if owner(request.resource.data.userId); allow update, delete: if admin(); }
+    match /contestEntries/{id} { allow read: if owner(resource.data.userId) || admin(); allow create: if owner(request.resource.data.userId); allow update, delete: if admin(); }
+    match /{document=**} { allow read, write: if false; }
   }
 }

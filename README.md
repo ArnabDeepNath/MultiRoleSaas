@@ -14,7 +14,7 @@ A Next.js + Firebase application that connects Students, Parents, Teachers, Tran
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/ArnabDeepNath/MultiRoleSaas.git
+git clone https://github.com/meritfox/MultiRoleSaaS.git
 cd MultiRoleSaas
 npm install
 ```
@@ -63,6 +63,7 @@ The app seeds demo accounts on first load. Use any of the following:
 | Transporter   | transporter@omnistud.com    | demo123  |
 | Student       | student@omnistud.com        | demo123  |
 | Parent        | parent@omnistud.com         | demo123  |
+| School Admin  | school@omnistud.com         | demo123  |
 
 ## Build & Deploy to GitHub Pages
 
@@ -70,7 +71,7 @@ The repository includes a GitHub Actions workflow at `.github/workflows/deploy.y
 
 ### Setup
 
-1. Push this repo to `https://github.com/ArnabDeepNath/MultiRoleSaas.git`.
+1. Push this repo to `https://github.com/meritfox/MultiRoleSaaS.git`.
 2. In your GitHub repository, go to **Settings > Pages** and set the source to **GitHub Actions**.
 3. Add your Firebase config as **repository variables** (not secrets) under **Settings > Secrets and variables > Actions > Variables**:
    - `NEXT_PUBLIC_FIREBASE_API_KEY`
@@ -79,7 +80,7 @@ The repository includes a GitHub Actions workflow at `.github/workflows/deploy.y
    - `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`
    - `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
    - `NEXT_PUBLIC_FIREBASE_APP_ID`
-4. If your GitHub Pages URL includes the repository name (e.g. `https://arnabdeepnath.github.io/MultiRoleSaas/`), also add a repository variable `NEXT_PUBLIC_BASE_PATH` with value `/MultiRoleSaas`.
+4. If your GitHub Pages URL includes the repository name (e.g. `https://meritfox.github.io/MultiRoleSaaS/`), also add a repository variable `NEXT_PUBLIC_BASE_PATH` with value `/MultiRoleSaaS`.
 
 ### Trigger Deployment
 
@@ -135,6 +136,8 @@ next.config.mjs             # Next.js static export config
 - **Escrow & payments:** Demo payment gateway creates held escrow transactions; admins can release or refund.
 - **Transport tracking:** Providers record GPS check-ins/check-outs; parents and students view them.
 - **Admin control panel:** Manage users, platform settings, subscription plans, and escrow transactions.
+- **School ERP:** Verified school onboarding, memberships, academic years/classes, attendance, conflict-checked timetables, homework submissions, published exam results, fee invoices/receipts, official notices, transport links, and role-specific parent/student/teacher views.
+- **School demo:** Sign in as School Admin, Teacher, Student, or Parent to use the linked `SCH-DEMO01` institution and its deterministic academic fixtures.
 
 ## Learn More
 

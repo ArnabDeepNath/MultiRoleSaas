@@ -1,13 +1,16 @@
 "use client";
+import { BrandLogo } from "@/components/layout/BrandLogo";
+
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/Button";
 import { Alert } from "@/components/ui/Alert";
-import { updateUserProfile } from "@/lib/auth-utils";
-import { ServiceProviderProfile, UserProfile, UserRole } from "@/types";
-import { GraduationCap, Users, BookOpen, Bus, Check, HelpCircle } from "lucide-react";
+import { updateUserProfile, UserProfileUpdate } from "@/lib/auth-utils";
+import { ServiceProviderProfile, UserRole } from "@/types";
+import { GraduationCap, Users, BookOpen, Bus, Check, HelpCircle, Building2 } from "lucide-react";
 
 interface RoleOption {
   id: UserRole;
@@ -20,20 +23,20 @@ interface RoleOption {
 
 const ROLES: RoleOption[] = [
   {
-    id: "STUDENT",
-    label: "STUDENT",
-    description: "Access learning resources, connect with tutors, view assignments.",
-    icon: <GraduationCap className="h-8 w-8" />,
-    color: "#3b4cca",
-    features: ["Find tutors", "Access resources", "View assignments"],
-  },
-  {
     id: "PARENT",
-    label: "PARENT",
-    description: "Monitor child's progress, track transportation, manage payments.",
+    label: "PARENT / GUARDIAN (90%)",
+    description: "Manage child education, track live school bus GPS, and request safe transportation.",
     icon: <Users className="h-8 w-8" />,
     color: "#f59e0b",
-    features: ["Track children", "Live GPS view", "Manage payments"],
+    features: ["Add & monitor children", "Live school transport GPS", "Transport requests & demand"],
+  },
+  {
+    id: "STUDENT",
+    label: "STUDENT (18+ YEARS)",
+    description: "Independent student above 18 managing learning resources, tutors, and transport.",
+    icon: <GraduationCap className="h-8 w-8" />,
+    color: "#DC2626",
+    features: ["Find verified tutors", "College & school transit", "Jobs & book marketplace"],
   },
   {
     id: "SERVICE_PROVIDER",
@@ -44,12 +47,20 @@ const ROLES: RoleOption[] = [
     features: ["Create classes", "Post content", "Track earnings"],
   },
   {
+    id: "SCHOOL_ADMIN",
+    label: "SCHOOL / ERP ADMINISTRATOR",
+    description: "Run a verified school workspace connecting academics, families, teachers, fees, and transport.",
+    icon: <Building2 className="h-8 w-8" />,
+    color: "#7c3aed",
+    features: ["Attendance, timetable & exams", "Homework and school fees", "Official notices & transport oversight"],
+  },
+  {
     id: "SERVICE_PROVIDER",
     label: "TRANSPORTATION PROVIDER",
-    description: "View routes, track student check-ins, manage fleet.",
+    description: "Verified school transporter fleet management, live check-ins, and routes.",
     icon: <Bus className="h-8 w-8" />,
     color: "#f97316",
-    features: ["Manage routes", "Check-in/out", "Fleet tracking"],
+    features: ["Manage routes", "OmniStud verification", "Fleet tracking"],
   },
 ];
 
@@ -65,10 +76,12 @@ export default function RoleSelectionPage() {
   const handleSelect = (role: RoleOption) => {
     setSelectedRole(role.id);
     setSelectedLabel(role.label);
-    if (role.label === "TEACHER / INSTITUTION") {
-      setProviderType((current) => current === "INSTITUTION" ? current : "TEACHER");
-    } else if (role.label === "TRANSPORTATION PROVIDER") {
-      setProviderType("TRANSPORTER");
+    if (role.id === "SERVICE_PROVIDER") {
+      if (role.label.includes("TEACHER")) {
+        setProviderType((current) => current === "INSTITUTION" ? current : "TEACHER");
+      } else if (role.label.includes("TRANSPORTATION")) {
+        setProviderType("TRANSPORTER");
+      }
     } else {
       setProviderType("");
     }
@@ -84,7 +97,7 @@ export default function RoleSelectionPage() {
     setError(null);
 
     try {
-      const updateData: Partial<UserProfile> & { providerType?: string } = { role: selectedRole };
+      const updateData: UserProfileUpdate = { role: selectedRole };
       if (providerType) {
         updateData.providerType = providerType;
       }
@@ -93,25 +106,29 @@ export default function RoleSelectionPage() {
       router.push("/register/subscription");
     } catch (err: unknown) {
       console.error(err);
-      setError(err instanceof Error ? err.message : "Failed to save role. Please try again.");
+      setError((err as { message?: string })?.message || "Failed to save role. Please try again.");
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
-      <div className="w-full max-w-4xl animate-fade-in">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f4f4f2] px-4 py-12">
+      {/* Ambient glows */}
+      <div className="pointer-events-none absolute -top-32 -left-32 h-96 w-96 rounded-full bg-[#DC2626]/[0.06] blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-[#0b1e3a]/[0.06] blur-3xl" />
+      <div className="relative w-full max-w-4xl animate-fade-up">
+        <Link href="/" className="mb-10 flex items-center justify-center gap-2.5"><BrandLogo /></Link>
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-slate-900">Select Your Role</h1>
-          <p className="mt-2 text-slate-600">Choose how you&#39;ll use OmniStud to tailor your experience</p>
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900">Select Your Role</h1>
+          <p className="mt-2 text-slate-600">Choose how you&apos;ll use OmniStud to tailor your experience</p>
         </div>
 
         <div className="flex items-center justify-center mb-8">
           <div className="flex items-center gap-2">
-            <div className="h-2.5 w-2.5 rounded-full bg-[#3b4cca]"></div>
-            <div className="h-0.5 w-8 bg-[#3b4cca]"></div>
-            <div className="h-2.5 w-2.5 rounded-full bg-[#3b4cca]"></div>
+            <div className="h-2.5 w-2.5 rounded-full bg-[#DC2626]"></div>
+            <div className="h-0.5 w-8 bg-[#DC2626]"></div>
+            <div className="h-2.5 w-2.5 rounded-full bg-[#DC2626]"></div>
             <div className="h-0.5 w-8 bg-slate-200"></div>
             <div className="h-2.5 w-2.5 rounded-full bg-slate-300"></div>
           </div>
@@ -126,10 +143,10 @@ export default function RoleSelectionPage() {
               <button
                 key={role.label}
                 onClick={() => handleSelect(role)}
-                className={`relative flex items-start gap-4 p-6 rounded-2xl border-2 text-left transition-all ${
+                className={`relative flex items-start gap-4 p-6 rounded-2xl border-2 text-left transition-all duration-200 ${
                   isSelected
-                    ? "border-[#3b4cca] bg-[#3b4cca]/5 shadow-md"
-                    : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-sm"
+                    ? "border-[#DC2626]/60 bg-[#DC2626]/[0.04] shadow-lift"
+                    : "border-slate-200/60 bg-white shadow-soft hover:border-slate-300 hover:shadow-lift"
                 }`}
               >
                 <div
@@ -140,11 +157,11 @@ export default function RoleSelectionPage() {
                 </div>
                 <div className="flex-1">
                   <div className="flex items-center justify-between">
-                    <h3 className={`text-lg font-bold ${isSelected ? "text-[#3b4cca]" : "text-slate-900"}`}>
+                    <h3 className={`text-lg font-bold ${isSelected ? "text-[#DC2626]" : "text-slate-900"}`}>
                       {role.label}
                     </h3>
                     {isSelected && (
-                      <div className="h-6 w-6 rounded-full bg-[#3b4cca] flex items-center justify-center">
+                      <div className="h-6 w-6 rounded-full bg-[#DC2626] flex items-center justify-center">
                         <Check className="h-4 w-4 text-white" />
                       </div>
                     )}
@@ -171,7 +188,7 @@ export default function RoleSelectionPage() {
             Back
           </button>
           <div className="flex items-center gap-4">
-            <button className="flex items-center gap-1 text-sm text-slate-500 hover:text-[#3b4cca]">
+            <button className="flex items-center gap-1 text-sm text-slate-500 hover:text-[#DC2626]">
               <HelpCircle className="h-4 w-4" /> Help Selecting a Role?
             </button>
             <Button onClick={handleContinue} isLoading={isLoading} size="lg">

@@ -3,85 +3,160 @@
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import { Card } from "@/components/ui/Card";
 import { Alert } from "@/components/ui/Alert";
-import { LocationSelector } from "@/components/ui/LocationSelector";
-import { updateUserProfile } from "@/lib/auth-utils";
-import { ensureProviderWallet } from "@/lib/services/leads";
+import { AuthShell } from "@/components/layout/AuthShell";
+import { updateUserProfile, UserProfileUpdate } from "@/lib/auth-utils";
+import { createChildProfileForParent, generateStudentIdCode } from "@/lib/services/users";
+import { createTransportRequirement } from "@/lib/services/transport";
+import { ensureProviderWallet, syncLeadRegistration } from "@/lib/services/leads";
 import { parseCoordinate } from "@/lib/geo";
-import { UserProfile } from "@/types";
-import { User, Phone, Building2, GraduationCap, Bus, LocateFixed } from "lucide-react";
+import { ParentStep, ParentStepData } from "@/components/onboarding/ParentStep";
+import { ChildStep, ChildStepData } from "@/components/onboarding/ChildStep";
+import { TransportStep, TransportStepData } from "@/components/onboarding/TransportStep";
+import { User, HeartHandshake } from "lucide-react";
+import { SchoolOnboarding } from "@/components/onboarding/SchoolOnboarding";
 
 export default function ProfileSetupPage() {
-  const { firebaseUser, role, refreshUser } = useAuth();
+  const { user, firebaseUser, role, refreshUser } = useAuth();
   const router = useRouter();
+
+  const isParent = role === "PARENT";
+  const [currentStep, setCurrentStep] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [locationAccuracy, setLocationAccuracy] = useState<number | undefined>();
-  const [formData, setFormData] = useState({
+
+  const [parentData, setParentData] = useState<ParentStepData>({
+    title: "Mr",
     displayName: firebaseUser?.displayName || "",
     phoneNumber: "",
+    email: firebaseUser?.email || "",
     address: "",
-    district: "",
-    state: "",
-    country: "India",
-    pincode: "",
+    state: "Jharkhand",
+    city: "Jamshedpur",
+    pincode: "831001",
     lat: "",
     lng: "",
-    grade: "",
-    school: "",
-    board: "CBSE",
-    bio: "",
-    institutionName: "",
-    vehicleType: "",
-    vehicleNumber: "",
-    licenseNumber: "",
+    relationship: "Father",
+    profession: "Salaried / Corporate Professional",
+    qualification: "Graduate / Bachelor's (B.Tech, B.Sc, B.Com, B.A, etc.)",
   });
 
-  const handleChange = (field: string, value: string) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
-  };
+  const [childData, setChildData] = useState<ChildStepData>({
+    displayName: "",
+    photoURL: "",
+    dateOfBirth: "",
+    grade: "Class 6",
+    school: "DAV Public School, Bistupur",
+    customSchool: "",
+    board: "CBSE",
+    campus: "Main Campus",
+    gender: "Male",
+    age: 11,
+    hobby: "Cricket / Football / Outdoor Sports",
+    studentIdCode: generateStudentIdCode(),
+  });
+
+  const [transportData, setTransportData] = useState<TransportStepData>({
+    needTransport: "YES",
+    pickupLocation: "Bistupur Market Circle",
+    dropLocation: "DAV Public School Campus Gate",
+    morningPickup: true,
+    afternoonDrop: true,
+    preferredPickupTime: "07:15 AM",
+    preferredDropTime: "01:45 PM",
+    currentProvider: "",
+    startDate: new Date().toISOString().split("T")[0],
+    specialRequirement: "",
+  });
+
+  const [syncedUserId, setSyncedUserId] = useState<string | null>(null);
+  if (user && user.uid !== syncedUserId) {
+    setSyncedUserId(user.uid);
+    setParentData((prev) => ({
+      ...prev,
+      displayName: prev.displayName || user.displayName || "",
+      phoneNumber: user.phoneNumber || prev.phoneNumber,
+      email: user.email || prev.email,
+    }));
+  }
 
   const handleCaptureLocation = () => {
     if (!navigator.geolocation) {
-      setError("Geolocation is not supported by this browser. Enter latitude and longitude manually.");
+      setError("Geolocation is not supported. Enter latitude and longitude manually.");
       return;
     }
-
     setIsLocating(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        setFormData((prev) => ({
-          ...prev,
-          lat: position.coords.latitude.toFixed(6),
-          lng: position.coords.longitude.toFixed(6),
-        }));
+        setParentData((prev) => ({ ...prev, lat: position.coords.latitude.toFixed(6), lng: position.coords.longitude.toFixed(6) }));
         setLocationAccuracy(position.coords.accuracy);
         setIsLocating(false);
       },
       () => {
-        setError("Unable to capture your location. Allow location access or enter coordinates manually.");
+        setError("Unable to capture location. Allow location access or enter coordinates manually.");
         setIsLocating(false);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!firebaseUser) {
-      setError("You must be logged in to complete profile setup");
+  const validateParentStep = () => {
+    if (!parentData.displayName.trim()) return "Please enter your full name.";
+    if (!parentData.phoneNumber.trim()) return "Please enter your phone number.";
+    if (!parentData.state.trim()) return "Please select your state.";
+    if (!parentData.city.trim()) return "Please select your city.";
+    if (!parentData.address.trim()) return "Please enter your address.";
+    if (parseCoordinate(parentData.lat, -90, 90) === null || parseCoordinate(parentData.lng, -180, 180) === null) return "Valid latitude and longitude are required.";
+    return null;
+  };
+
+  const validateChildStep = () => {
+    if (!childData.displayName.trim()) return "Please enter your child's full name.";
+    if (!childData.grade) return "Please select class / grade.";
+    const school = childData.school === "Other School (Specify)" ? childData.customSchool : childData.school;
+    if (!school?.trim()) return "Please specify the school name.";
+    return null;
+  };
+
+  const handleNextFromParent = () => {
+    setError(null);
+    const err = validateParentStep();
+    if (err) {
+      setError(err);
       return;
     }
+    if (!isParent) {
+      handleFinalSubmit();
+      return;
+    }
+    setCurrentStep(2);
+  };
 
-    const lat = parseCoordinate(formData.lat, -90, 90);
-    const lng = parseCoordinate(formData.lng, -180, 180);
-    if (lat === null || lng === null) {
-      setError("Valid latitude and longitude are required to complete registration.");
+  const handleNextFromChild = () => {
+    setError(null);
+    const err = validateChildStep();
+    if (err) {
+      setError(err);
+      return;
+    }
+    if (!transportData.pickupLocation && parentData.address) {
+      setTransportData((prev) => ({ ...prev, pickupLocation: parentData.address }));
+    }
+    const school = childData.school === "Other School (Specify)" ? childData.customSchool : childData.school;
+    if (school) {
+      setTransportData((prev) => ({ ...prev, dropLocation: `${school} Campus` }));
+    }
+    setCurrentStep(3);
+  };
+
+  const handleFinalSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!firebaseUser) {
+      setError("You must be logged in to complete setup.");
       return;
     }
 
@@ -89,237 +164,200 @@ export default function ProfileSetupPage() {
     setError(null);
 
     try {
-      const updateData: Partial<UserProfile> & Record<string, unknown> = {
-        displayName: formData.displayName,
-        phoneNumber: formData.phoneNumber,
-        address: formData.address,
-        city: formData.district,
-        district: formData.district,
-        state: formData.state,
-        country: formData.country,
-        pincode: formData.pincode,
-        lat,
-        lng,
-        locationCapturedAt: Date.now(),
-      };
-      if (locationAccuracy !== undefined) updateData.locationAccuracy = locationAccuracy;
+      const lat = parseCoordinate(parentData.lat, -90, 90);
+      const lng = parseCoordinate(parentData.lng, -180, 180);
+      if (lat === null || lng === null) throw new Error("Valid latitude and longitude are required.");
+      const locationData = { lat, lng, locationCapturedAt: Date.now(), ...(locationAccuracy !== undefined ? { locationAccuracy } : {}) };
 
-      if (role === "STUDENT") {
-        updateData.grade = formData.grade;
-        updateData.school = formData.school;
-        updateData.board = formData.board;
-      } else if (role === "SERVICE_PROVIDER") {
-        updateData.bio = formData.bio;
-        updateData.institutionName = formData.institutionName;
-        updateData.vehicleType = formData.vehicleType;
-        updateData.vehicleNumber = formData.vehicleNumber;
-        updateData.licenseNumber = formData.licenseNumber;
+      if (isParent) {
+        const parentUpdate: UserProfileUpdate = {
+          displayName: parentData.displayName.trim(),
+          phoneNumber: parentData.phoneNumber.trim(),
+          address: parentData.address.trim(),
+          city: parentData.city.trim(),
+          state: parentData.state.trim(),
+          country: "India",
+          pincode: parentData.pincode.trim(),
+          title: parentData.title,
+          relationship: parentData.relationship,
+          profession: parentData.profession,
+          qualification: parentData.qualification,
+          district: parentData.city.trim(),
+          ...locationData,
+        };
+        await updateUserProfile(firebaseUser.uid, parentUpdate);
+
+        const school = childData.school === "Other School (Specify)" ? childData.customSchool : childData.school;
+        const newChild = await createChildProfileForParent(firebaseUser.uid, {
+          displayName: childData.displayName.trim(),
+          grade: childData.grade,
+          school: school.trim(),
+          board: childData.board,
+          campus: childData.campus.trim(),
+          dateOfBirth: childData.dateOfBirth,
+          gender: childData.gender,
+          age: Number(childData.age) || undefined,
+          hobby: childData.hobby,
+          photoURL: childData.photoURL.trim(),
+          studentIdCode: childData.studentIdCode,
+          lat,
+          lng,
+        });
+        await syncLeadRegistration(newChild);
+
+        if (transportData.needTransport === "YES" || transportData.needTransport === "NOT_SURE") {
+          await createTransportRequirement({
+            parentId: firebaseUser.uid,
+            childId: newChild.uid,
+            childName: childData.displayName.trim(),
+            schoolName: school.trim(),
+            city: parentData.city.trim(),
+            state: parentData.state.trim(),
+            needTransport: transportData.needTransport,
+            pickupLocation: transportData.pickupLocation.trim() || parentData.address.trim(),
+            dropLocation: transportData.dropLocation.trim() || school.trim(),
+            morningPickup: transportData.morningPickup,
+            afternoonDrop: transportData.afternoonDrop,
+            preferredPickupTime: transportData.preferredPickupTime,
+            preferredDropTime: transportData.preferredDropTime,
+            currentProvider: transportData.currentProvider.trim(),
+            startDate: transportData.startDate,
+            specialRequirement: transportData.specialRequirement.trim(),
+            status: "ACTIVE",
+          });
+        }
+
+        await refreshUser();
+        router.push("/parent/dashboard");
+      } else {
+        const updateData: UserProfileUpdate = {
+          displayName: parentData.displayName.trim(),
+          address: parentData.address.trim(),
+          city: parentData.city.trim(),
+          state: parentData.state.trim(),
+          country: "India",
+          pincode: parentData.pincode.trim(),
+          district: parentData.city.trim(),
+          ...locationData,
+        };
+        if (parentData.phoneNumber.trim()) {
+          updateData.phoneNumber = parentData.phoneNumber.trim();
+        }
+        await updateUserProfile(firebaseUser.uid, updateData);
+        if (role === "SERVICE_PROVIDER" || role === "TEACHER" || role === "TRANSPORTER") {
+          await ensureProviderWallet(firebaseUser.uid);
+        }
+        await refreshUser();
+        const destination =
+          role === "STUDENT"
+            ? "/student/dashboard"
+            : role === "SERVICE_PROVIDER" || role === "TEACHER" || role === "TRANSPORTER"
+            ? "/provider/dashboard"
+            : "/";
+        router.push(destination);
       }
-
-      await updateUserProfile(firebaseUser.uid, updateData);
-      if (role === "SERVICE_PROVIDER") await ensureProviderWallet(firebaseUser.uid);
-      await refreshUser();
-      router.push("/");
     } catch (err: unknown) {
-      console.error(err);
-      setError(err instanceof Error ? err.message : "Failed to save profile. Please try again.");
+      console.error("Profile setup failed:", err);
+      setError((err as { message?: string })?.message || "Failed to complete setup.");
     } finally {
       setIsLoading(false);
     }
   };
 
+
+  if (role === "SCHOOL_ADMIN") return <SchoolOnboarding />;
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
-      <div className="w-full max-w-2xl animate-fade-in">
-        <div className="text-center mb-8">
-          <div className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3b4cca] to-[#5a6fd6] mb-4">
-            <User className="h-8 w-8 text-white" />
+    <AuthShell maxWidth="max-w-2xl">
+      <div className="w-full">
+        <div className="mb-6 text-center">
+          <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-[#ef4444] to-[#B91C1C] shadow-soft text-white">
+            {isParent ? <HeartHandshake className="h-6 w-6" /> : <User className="h-6 w-6" />}
           </div>
-          <h1 className="text-3xl font-bold text-slate-900">Complete Your Profile</h1>
-          <p className="mt-2 text-slate-600">Tell us a bit more about yourself</p>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {isParent ? "Parent & Child Registration" : "Complete Your Profile"}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            {isParent
+              ? "Register once to monitor your child, request transport, and manage school services."
+              : "Tell us a bit more about yourself to personalize your experience."}
+          </p>
         </div>
 
-        <div className="flex items-center justify-center mb-8">
-          <div className="flex items-center gap-2">
-            <div className="h-2.5 w-2.5 rounded-full bg-[#3b4cca]"></div>
-            <div className="h-0.5 w-8 bg-[#3b4cca]"></div>
-            <div className="h-2.5 w-2.5 rounded-full bg-[#3b4cca]"></div>
-            <div className="h-0.5 w-8 bg-[#3b4cca]"></div>
-            <div className="h-2.5 w-2.5 rounded-full bg-[#3b4cca]"></div>
+        {isParent && (
+          <div className="mb-6 flex items-center justify-center gap-2">
+            {[
+              { num: 1, label: "Parent Details" },
+              { num: 2, label: "Add Child" },
+              { num: 3, label: "School Transport" },
+            ].map((s, idx) => (
+              <React.Fragment key={s.num}>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold transition-colors ${
+                      currentStep >= s.num
+                        ? "bg-[#DC2626] text-white"
+                        : "bg-slate-200 text-slate-600"
+                    }`}
+                  >
+                    {currentStep > s.num ? "✓" : s.num}
+                  </span>
+                  <span
+                    className={`text-xs font-medium hidden sm:inline ${
+                      currentStep === s.num ? "text-slate-900 font-bold" : "text-slate-500"
+                    }`}
+                  >
+                    {s.label}
+                  </span>
+                </div>
+                {idx < 2 && (
+                  <div
+                    className={`h-0.5 w-8 transition-colors ${
+                      currentStep > s.num ? "bg-[#DC2626]" : "bg-slate-200"
+                    }`}
+                  />
+                )}
+              </React.Fragment>
+            ))}
           </div>
-        </div>
+        )}
 
         <Card className="w-full">
           {error && <Alert variant="error" className="mb-6">{error}</Alert>}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <Input
-                label="Full Name"
-                value={formData.displayName}
-                onChange={(e) => handleChange("displayName", e.target.value)}
-                placeholder="Your full name"
-                icon={<User className="h-4 w-4" />}
-              />
-              <Input
-                label="Phone Number"
-                value={formData.phoneNumber}
-                onChange={(e) => handleChange("phoneNumber", e.target.value)}
-                placeholder="+91 98765 43210"
-                icon={<Phone className="h-4 w-4" />}
-              />
-            </div>
-
-            <LocationSelector
-              value={{
-                state: formData.state,
-                district: formData.district,
-                address: formData.address,
-              }}
-              onChange={(location) =>
-                setFormData((prev) => ({ ...prev, ...location }))
-              }
-              className="md:grid-cols-2"
+          {(!isParent || currentStep === 1) && (
+            <ParentStep
+              data={parentData}
+              onChange={setParentData}
+              onNext={handleNextFromParent}
+              isParent={isParent}
+              isLoading={isLoading}
+              isLocating={isLocating}
+              onCaptureLocation={handleCaptureLocation}
             />
+          )}
 
-            <Input
-              label="Pincode"
-              inputMode="numeric"
-              value={formData.pincode}
-              onChange={(e) => handleChange("pincode", e.target.value)}
-              placeholder="Pincode"
+          {isParent && currentStep === 2 && (
+            <ChildStep
+              data={childData}
+              city={parentData.city}
+              onChange={setChildData}
+              onNext={handleNextFromChild}
+              onBack={() => setCurrentStep(1)}
             />
+          )}
 
-            <div className="space-y-4 rounded-xl border border-blue-100 bg-blue-50/50 p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h3 className="font-semibold text-slate-900">Registration Geolocation</h3>
-                  <p className="text-xs text-slate-600">Required for nearby services and the 5 km lead generator.</p>
-                </div>
-                <Button type="button" variant="outline" size="sm" onClick={handleCaptureLocation} isLoading={isLocating}>
-                  <LocateFixed className="mr-2 h-4 w-4" /> Use my current location
-                </Button>
-              </div>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <Input
-                  label="Latitude"
-                  required
-                  inputMode="decimal"
-                  value={formData.lat}
-                  onChange={(e) => handleChange("lat", e.target.value)}
-                  placeholder="e.g. 26.144500"
-                />
-                <Input
-                  label="Longitude"
-                  required
-                  inputMode="decimal"
-                  value={formData.lng}
-                  onChange={(e) => handleChange("lng", e.target.value)}
-                  placeholder="e.g. 91.736200"
-                />
-              </div>
-              {locationAccuracy !== undefined && <p className="text-xs text-emerald-700">Location captured with approximately {Math.round(locationAccuracy)} m accuracy.</p>}
-            </div>
-
-            {role === "STUDENT" && (
-              <div className="space-y-5 p-5 bg-blue-50/50 rounded-xl border border-blue-100">
-                <h3 className="font-semibold text-slate-900 flex items-center gap-2">
-                  <GraduationCap className="h-5 w-5 text-[#3b4cca]" /> Student Information
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                  <Input
-                    label="Grade / Class"
-                    value={formData.grade}
-                    onChange={(e) => handleChange("grade", e.target.value)}
-                    placeholder="e.g. Grade 5"
-                  />
-                  <Input
-                    label="School Name"
-                    value={formData.school}
-                    onChange={(e) => handleChange("school", e.target.value)}
-                    placeholder="School name"
-                  />
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-slate-700">Board</label>
-                    <select
-                      value={formData.board}
-                      onChange={(e) => handleChange("board", e.target.value)}
-                      className="flex h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#3b4cca]"
-                    >
-                      <option value="CBSE">CBSE</option>
-                      <option value="ICSE">ICSE</option>
-                      <option value="State Board">State Board</option>
-                      <option value="IB">IB</option>
-                      <option value="Other">Other</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {role === "SERVICE_PROVIDER" && (
-              <div className="space-y-5 p-5 bg-emerald-50/50 rounded-xl border border-emerald-100">
-                <h3 className="font-semibold text-slate-900 flex items-center gap-2">
-                  <Building2 className="h-5 w-5 text-emerald-600" /> Provider Information
-                </h3>
-                <div className="space-y-4">
-                  <Input
-                    label="Institution / Organization Name"
-                    value={formData.institutionName}
-                    onChange={(e) => handleChange("institutionName", e.target.value)}
-                    placeholder="Your institution or business name"
-                  />
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-medium text-slate-700">Bio / Description</label>
-                    <textarea
-                      value={formData.bio}
-                      onChange={(e) => handleChange("bio", e.target.value)}
-                      placeholder="Tell us about your services..."
-                      rows={3}
-                      className="flex w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#3b4cca] resize-none"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                    <Input
-                      label="Vehicle Type"
-                      value={formData.vehicleType}
-                      onChange={(e) => handleChange("vehicleType", e.target.value)}
-                      placeholder="e.g. School Bus"
-                      icon={<Bus className="h-4 w-4" />}
-                    />
-                    <Input
-                      label="Vehicle Number"
-                      value={formData.vehicleNumber}
-                      onChange={(e) => handleChange("vehicleNumber", e.target.value)}
-                      placeholder="e.g. AS-01-AB-1234"
-                    />
-                    <Input
-                      label="License Number"
-                      value={formData.licenseNumber}
-                      onChange={(e) => handleChange("licenseNumber", e.target.value)}
-                      placeholder="License number"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-3 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                className="flex-1"
-                onClick={() => router.push("/register/subscription")}
-              >
-                Back
-              </Button>
-              <Button type="submit" className="flex-1" isLoading={isLoading} size="lg">
-                Complete Setup
-              </Button>
-            </div>
-          </form>
+          {isParent && currentStep === 3 && (
+            <TransportStep
+              data={transportData}
+              onChange={setTransportData}
+              onSubmit={handleFinalSubmit}
+              onBack={() => setCurrentStep(2)}
+              isLoading={isLoading}
+            />
+          )}
         </Card>
       </div>
-    </div>
+    </AuthShell>
   );
 }

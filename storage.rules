@@ -1,0 +1,53 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function me() { return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data; }
+    function admin() { return signedIn() && me().role == 'SUPER_ADMIN'; }
+    function parentOf(id) { return signedIn() && firestore.get(/databases/(default)/documents/users/$(id)).data.get('parentId', '') == request.auth.uid; }
+    function verifiedSchool(id) {
+      return firestore.get(/databases/(default)/documents/schools/$(id)).data.get('verificationStatus', 'PENDING') == 'VERIFIED' &&
+        firestore.get(/databases/(default)/documents/schools/$(id)).data.get('active', false) == true;
+    }
+    function schoolMember(id) {
+      return signedIn() && verifiedSchool(id) &&
+        firestore.get(/databases/(default)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.get('status', '') == 'ACTIVE';
+    }
+    function schoolAdmin(id) {
+      return schoolMember(id) && firestore.get(/databases/(default)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.role == 'SCHOOL_ADMIN';
+    }
+    function schoolTeacher(id) {
+      return schoolMember(id) && firestore.get(/databases/(default)/documents/schoolMemberships/$(id + '_' + request.auth.uid)).data.role == 'TEACHER';
+    }
+    function teacherForClass(schoolId, classId) {
+      return schoolAdmin(schoolId) || (schoolTeacher(schoolId) && (
+        firestore.get(/databases/(default)/documents/schoolClasses/$(classId)).data.get('classTeacherId', '') == request.auth.uid ||
+        firestore.get(/databases/(default)/documents/schoolTeacherClasses/$(schoolId + '_' + classId + '_' + request.auth.uid)).data.teacherId == request.auth.uid
+      ));
+    }
+    function validSchoolFile() {
+      return request.resource.size <= 5 * 1024 * 1024 && request.resource.contentType.matches('application/pdf|image/jpeg|image/png');
+    }
+
+    match /provider-documents/{providerId}/{documentId} {
+      allow read: if signedIn() && (request.auth.uid == providerId || admin());
+      allow create: if signedIn() && request.auth.uid == providerId && validSchoolFile();
+      allow delete: if admin();
+    }
+    match /school-documents/{schoolId}/assignments/{documentId} {
+      allow read: if schoolMember(schoolId) || admin();
+      allow create: if (schoolAdmin(schoolId) || schoolTeacher(schoolId)) && validSchoolFile();
+      allow update, delete: if schoolAdmin(schoolId) || admin();
+    }
+    match /school-documents/{schoolId}/submissions/{submissionId} {
+      allow read: if admin() || schoolAdmin(schoolId) || (signedIn() && (
+        firestore.get(/databases/(default)/documents/schoolSubmissions/$(submissionId)).data.studentId == request.auth.uid ||
+        parentOf(firestore.get(/databases/(default)/documents/schoolSubmissions/$(submissionId)).data.studentId) ||
+        teacherForClass(schoolId, firestore.get(/databases/(default)/documents/schoolAssignments/$(firestore.get(/databases/(default)/documents/schoolSubmissions/$(submissionId)).data.assignmentId)).data.classId)
+      ));
+      allow create: if schoolMember(schoolId) && validSchoolFile();
+      allow update, delete: if schoolAdmin(schoolId) || admin();
+    }
+    match /{allPaths=**} { allow read, write: if false; }
+  }
+}

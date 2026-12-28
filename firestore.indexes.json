@@ -1,0 +1,261 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "driverAssignments", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "studentId", "order": "ASCENDING" }, { "fieldPath": "providerId", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "transportRequirements", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "parentId", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "driverLiveLocations", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "studentId", "order": "ASCENDING" }, { "fieldPath": "parentId", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "notifications",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "transportCheckIns",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "studentId", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "transportCheckIns",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "providerId", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "payments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "escrow",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "payerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "escrow",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "providerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "services",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "providerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "serviceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "providerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "serviceRequests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "studentId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "referrals",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "referrerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "feedback",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "contestEntries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "month", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "posterId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "marketplaceItems",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "marketplaceItems",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "sellerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "serviceReviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "serviceId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "serviceReviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "serviceId", "order": "ASCENDING" },
+        { "fieldPath": "reviewerId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "sellerReviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "sellerId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "sellerReviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "sellerId", "order": "ASCENDING" },
+        { "fieldPath": "reviewerId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "marketplaceEnquiries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "buyerId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "schoolMemberships", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "role", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolEnrollments", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "classId", "order": "ASCENDING" }, { "fieldPath": "academicYearId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolTeacherAssignments", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "teacherId", "order": "ASCENDING" }, { "fieldPath": "classId", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolAttendance", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "classId", "order": "ASCENDING" }, { "fieldPath": "date", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolAttendance", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "studentId", "order": "ASCENDING" }, { "fieldPath": "date", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolTimetable", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "classId", "order": "ASCENDING" }, { "fieldPath": "dayOfWeek", "order": "ASCENDING" }, { "fieldPath": "startTime", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolAssignments", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "classId", "order": "ASCENDING" }, { "fieldPath": "dueDate", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolSubmissions", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "assignmentId", "order": "ASCENDING" }, { "fieldPath": "submittedAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolSubmissions", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "studentId", "order": "ASCENDING" }, { "fieldPath": "submittedAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolExams", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "classId", "order": "ASCENDING" }, { "fieldPath": "examDate", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolExams", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "teacherId", "order": "ASCENDING" }, { "fieldPath": "examDate", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolExams", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "published", "order": "ASCENDING" }, { "fieldPath": "examDate", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolResults", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "studentId", "order": "ASCENDING" }, { "fieldPath": "published", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolFeeInvoices", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "studentId", "order": "ASCENDING" }, { "fieldPath": "dueDate", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolFeeInvoices", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "classId", "order": "ASCENDING" }, { "fieldPath": "dueDate", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolFeePayments", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "studentId", "order": "ASCENDING" }, { "fieldPath": "paidAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolUpdates", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "createdAt", "order": "DESCENDING" }]
+    },
+    {
+      "collectionGroup": "schoolTransportLinks", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "schoolId", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" }]
+    },
+    {
+      "collectionGroup": "driverAssignments", "queryScope": "COLLECTION",
+      "fields": [{ "fieldPath": "serviceId", "order": "ASCENDING" }, { "fieldPath": "active", "order": "ASCENDING" }]
+    }
+  ],
+  "fieldOverrides": []
+}

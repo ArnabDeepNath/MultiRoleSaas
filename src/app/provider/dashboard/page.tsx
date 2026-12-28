@@ -8,10 +8,14 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import Link from "next/link";
 import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, updateDoc, doc, getDoc } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc } from "firebase/firestore";
 import { ServiceRequest, Service, UserProfile, ServiceProviderProfile } from "@/types";
-import { Briefcase, Users, Star, IndianRupee, Bus, BookOpen, CheckCircle, XCircle, Clock, MapPin, TrendingUp, Calendar, Wallet } from "lucide-react";
+import { Briefcase, Users, IndianRupee, CheckCircle, XCircle, Clock, MapPin, TrendingUp, Wallet } from "lucide-react";
 import { getEscrowByProvider } from "@/lib/services/payments";
+import { updateServiceRequestStatus } from "@/lib/services/services";
+import { monthlyRevenue } from "@/lib/feature-utils";
+import { Spinner } from "@/components/ui/Spinner";
+import { ProviderSchoolJoin } from "@/components/provider/ProviderSchoolJoin";
 
 const PROVIDER_ROLE = "SERVICE_PROVIDER";
 
@@ -27,6 +31,7 @@ export default function ProviderDashboard() {
   const [loading, setLoading] = useState(true);
   const [releasedEarnings, setReleasedEarnings] = useState(0);
   const [heldEarnings, setHeldEarnings] = useState(0);
+  const [monthRevenue, setMonthRevenue] = useState(0);
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -49,13 +54,10 @@ export default function ProviderDashboard() {
         const pendingRequests = requestsData.filter((r) => r.status === "PENDING").length;
         const approvedRequests = requestsData.filter((r) => r.status === "APPROVED");
 
-        const approvedServiceIds = approvedRequests.map((r) => r.serviceId);
-        const serviceEarnings = servicesData
-          .filter((s) => approvedServiceIds.includes(s.id))
-          .reduce((sum, s) => sum + s.price, 0);
 
         // Real escrow earnings for this provider
         const escrowTxs = await getEscrowByProvider(user.uid);
+        setMonthRevenue(monthlyRevenue(escrowTxs));
         const released = escrowTxs
           .filter((t) => t.status === "RELEASED")
           .reduce((sum, t) => sum + (t.amount - t.commission), 0);
@@ -70,7 +72,7 @@ export default function ProviderDashboard() {
           totalServices: servicesData.length,
           pendingRequests,
           approvedRequests: approvedRequests.length,
-          totalEarnings: serviceEarnings + released,
+          totalEarnings: released,
         });
 
         // Enrich requests with service and student data
@@ -98,10 +100,7 @@ export default function ProviderDashboard() {
 
   const handleRequestAction = async (requestId: string, status: "APPROVED" | "REJECTED") => {
     try {
-      await updateDoc(doc(db, "serviceRequests", requestId), {
-        status,
-        updatedAt: Date.now(),
-      });
+      await updateServiceRequestStatus(requestId, status);
       setRequests(requests.map((r) => (r.id === requestId ? { ...r, status } : r)));
       if (status === "APPROVED") {
         setStats((prev) => ({ ...prev, pendingRequests: Math.max(0, prev.pendingRequests - 1), approvedRequests: prev.approvedRequests + 1 }));
@@ -116,11 +115,14 @@ export default function ProviderDashboard() {
   const providerType = (user as ServiceProviderProfile | null)?.providerType;
   const isTransporter = providerType === "TRANSPORTER";
   const dashboardTitle = isTransporter ? "Transporter Dashboard" : providerType === "INSTITUTION" ? "Institution Dashboard" : "Teacher Dashboard";
+  const providerRating = (user as ServiceProviderProfile | null)?.rating ?? 0;
+  if (loading) return <ProtectedRoute allowedRoles={[PROVIDER_ROLE]}><DashboardLayout title="Provider Dashboard"><Spinner /></DashboardLayout></ProtectedRoute>;
 
   return (
     <ProtectedRoute allowedRoles={[PROVIDER_ROLE]}>
       <DashboardLayout title={dashboardTitle}>
         <div className="space-y-6">
+          {!isTransporter && <ProviderSchoolJoin />}
           {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div>
@@ -130,9 +132,7 @@ export default function ProviderDashboard() {
               </p>
             </div>
             <div className="flex gap-3">
-              <Button asChild>
-                <Link href="/provider/dashboard/leads">Lead Generator</Link>
-              </Button>
+              <Button asChild><Link href="/provider/dashboard/leads">Lead Generator</Link></Button>
               <Button variant="outline" asChild>
                 <Link href="/provider/dashboard/profile">Edit Profile</Link>
               </Button>
@@ -148,7 +148,7 @@ export default function ProviderDashboard() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             <Card className="p-5">
               <div className="flex items-center gap-3">
-                <div className="p-3 rounded-xl bg-blue-100 text-[#3b4cca]">
+                <div className="p-3 rounded-xl bg-red-100 text-[#DC2626]">
                   <Briefcase className="h-6 w-6" />
                 </div>
                 <div>
@@ -185,8 +185,9 @@ export default function ProviderDashboard() {
                   <IndianRupee className="h-6 w-6" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-500">Total Earnings</p>
-                  <p className="text-2xl font-bold text-slate-900">₹{stats.totalEarnings}</p>
+                  <p className="text-sm text-slate-500">Monthly Revenue</p>
+                  <p className="text-2xl font-bold text-slate-900">₹{monthRevenue.toLocaleString("en-IN")}</p>
+                  <p className="text-xs text-slate-500">Net released earnings this month</p>
                 </div>
               </div>
             </Card>
@@ -204,9 +205,9 @@ export default function ProviderDashboard() {
                 ) : (
                   <div className="space-y-3">
                     {requests.map((request) => (
-                      <div key={request.id} className="flex items-center justify-between p-4 rounded-xl border border-slate-200 bg-slate-50">
+                      <div key={request.id} className="flex items-center justify-between p-4 rounded-xl border border-slate-200/60 bg-slate-50">
                         <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-full bg-[#3b4cca]/10 flex items-center justify-center text-[#3b4cca] font-medium">
+                          <div className="h-10 w-10 rounded-full bg-[#DC2626]/10 flex items-center justify-center text-[#DC2626] font-medium">
                             {request.student?.displayName?.charAt(0) || <Users className="h-5 w-5" />}
                           </div>
                           <div>
@@ -249,7 +250,7 @@ export default function ProviderDashboard() {
                   <div className="relative h-48 bg-slate-100 rounded-xl overflow-hidden mb-4">
                     <div className="absolute inset-0 flex items-center justify-center">
                       <div className="text-center">
-                        <MapPin className="h-10 w-10 text-[#3b4cca] mx-auto mb-2" />
+                        <MapPin className="h-10 w-10 text-[#DC2626] mx-auto mb-2" />
                         <p className="text-slate-600 font-medium">Route Map View</p>
                         <p className="text-sm text-slate-500">Guwahati - School Bus #15</p>
                       </div>
@@ -260,8 +261,8 @@ export default function ProviderDashboard() {
                       <p className="text-2xl font-bold text-emerald-600">12</p>
                       <p className="text-xs text-slate-600">Students</p>
                     </div>
-                    <div className="p-3 rounded-lg bg-blue-50 border border-blue-100 text-center">
-                      <p className="text-2xl font-bold text-[#3b4cca]">8</p>
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-100 text-center">
+                      <p className="text-2xl font-bold text-[#DC2626]">8</p>
                       <p className="text-xs text-slate-600">Checked In</p>
                     </div>
                     <div className="p-3 rounded-lg bg-amber-50 border border-amber-100 text-center">
@@ -285,11 +286,6 @@ export default function ProviderDashboard() {
                   <Button variant="outline" className="w-full justify-start" asChild>
                     <Link href="/provider/dashboard/requests">
                       <Users className="mr-2 h-4 w-4" /> View All Requests
-                    </Link>
-                  </Button>
-                  <Button variant="outline" className="w-full justify-start" asChild>
-                    <Link href="/provider/dashboard/leads">
-                      <Users className="mr-2 h-4 w-4" /> Lead Generator
                     </Link>
                   </Button>
                   <Button variant="outline" className="w-full justify-start" asChild>
@@ -342,10 +338,10 @@ export default function ProviderDashboard() {
                   <div>
                     <div className="flex justify-between text-sm mb-1">
                       <span className="text-slate-600">Rating</span>
-                      <span className="font-medium text-slate-900">{(user as any)?.rating || 0}/5.0</span>
+                      <span className="font-medium text-slate-900">{providerRating}/5.0</span>
                     </div>
                     <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div className="h-full bg-amber-400 rounded-full" style={{ width: `${Math.min(((user as any)?.rating || 0) / 5 * 100, 100)}%` }}></div>
+                      <div className="h-full bg-amber-400 rounded-full" style={{ width: `${Math.min((providerRating / 5) * 100, 100)}%` }}></div>
                     </div>
                   </div>
                   <div>
@@ -354,7 +350,7 @@ export default function ProviderDashboard() {
                       <span className="font-medium text-slate-900">{stats.pendingRequests === 0 ? 100 : Math.round((stats.approvedRequests / (stats.approvedRequests + stats.pendingRequests)) * 100)}%</span>
                     </div>
                     <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div className="h-full bg-[#3b4cca] rounded-full" style={{ width: `${stats.pendingRequests === 0 ? 100 : Math.round((stats.approvedRequests / (stats.approvedRequests + stats.pendingRequests)) * 100)}%` }}></div>
+                      <div className="h-full bg-[#DC2626] rounded-full" style={{ width: `${stats.pendingRequests === 0 ? 100 : Math.round((stats.approvedRequests / (stats.approvedRequests + stats.pendingRequests)) * 100)}%` }}></div>
                     </div>
                   </div>
                 </div>
